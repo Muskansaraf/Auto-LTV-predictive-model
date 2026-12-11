@@ -4,9 +4,7 @@ import pandas as pd
 def generate_auto_cltv_synthetic(n=50000, random_state=42):
     np.random.seed(random_state)
 
-    # --------------------------
-    # 1. QUOTATION INPUTS
-    # --------------------------
+    # Quotation inputs
     driver_age = np.random.randint(18, 80, n)
     driving_history_score = np.random.randint(0, 11, n)  # 0 = clean, 10 = bad
     annual_mileage = np.random.normal(12000, 4000, n).clip(3000, 30000)
@@ -30,9 +28,7 @@ def generate_auto_cltv_synthetic(n=50000, random_state=42):
     zip_num = np.random.randint(43001, 45999, n)
     zipcode = np.char.zfill(zip_num.astype(str), 5)
 
-    # --------------------------
-    # 2. VIN-DERIVED FEATURES
-    # --------------------------
+    # VIN-derived features
     vehicle_region = np.random.choice(
         ["USA", "Asia", "Europe"],
         size=n,
@@ -120,9 +116,7 @@ def generate_auto_cltv_synthetic(n=50000, random_state=42):
     )
     repair_cost_index = repair_cost_index.clip(0, 1)
 
-    # --------------------------
-    # 3. BASE RISK SCORE
-    # --------------------------
+    # Base risk score
     mileage_risk = (annual_mileage > 15000).astype(int) * 0.1
 
     age_risk = np.where(
@@ -169,9 +163,7 @@ def generate_auto_cltv_synthetic(n=50000, random_state=42):
 
     base_risk = base_risk_raw.clip(0, 1)
 
-    # --------------------------
-    # 4. PREMIUM MODEL TARGET
-    # --------------------------
+    # Premium model target
     base_premium = (
         300
         + 600 * base_risk
@@ -186,9 +178,7 @@ def generate_auto_cltv_synthetic(n=50000, random_state=42):
     premium = base_premium + np.random.normal(0, 40, size=n)
     premium = np.clip(premium, 300, None)
 
-    # --------------------------
-    # 5. CLAIM MODEL TARGETS
-    # --------------------------
+    # Claim model targets
     def sigmoid(x):
         return 1 / (1 + np.exp(-x))
 
@@ -218,9 +208,7 @@ def generate_auto_cltv_synthetic(n=50000, random_state=42):
         0.0
     )
 
-    # --------------------------
-    # 6. RETENTION / CHURN MODEL
-    # --------------------------
+    # Retention / churn model
     churn_prob = sigmoid(
         -1.0
         + 0.003 * (premium - 500.0)           # expensive → churn
@@ -232,9 +220,7 @@ def generate_auto_cltv_synthetic(n=50000, random_state=42):
 
     churn_flag = np.random.binomial(1, churn_prob, size=n)
 
-    # --------------------------
-    # 7. FINAL DATAFRAME
-    # --------------------------
+    # Final dataframe
     df = pd.DataFrame({
         # quotation-style inputs
         "driver_age": driver_age,
@@ -291,10 +277,16 @@ def generate_auto_cltv_synthetic(n=50000, random_state=42):
 
 
 if __name__ == "__main__":
-    df_example = generate_auto_cltv_synthetic(5000)
-    print(df_example.head())
-    print("Rows:", len(df_example))
-    print("Columns:", len(df_example.columns))
+    import argparse
+    from pathlib import Path
 
-    # SAVE TO EXCEL
-    df_example.to_excel("synthetic_cltv_data.xlsx", index=False)
+    parser = argparse.ArgumentParser(description="Generate a synthetic auto-insurance book of business.")
+    parser.add_argument("--rows", type=int, default=5000)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--out", default=str(Path(__file__).parent / "data" / "cltv_synthetic.csv"))
+    args = parser.parse_args()
+
+    df = generate_auto_cltv_synthetic(args.rows, random_state=args.seed)
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(args.out, index=False)
+    print(f"Wrote {len(df):,} rows x {len(df.columns)} columns to {args.out}")

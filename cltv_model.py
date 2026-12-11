@@ -9,18 +9,29 @@ from sklearn.ensemble import RandomForestRegressor, RandomForestClassifier
 from sklearn.metrics import mean_absolute_error, roc_auc_score, r2_score, accuracy_score
 
 
-# =========================================================
-# 1. LOAD DATA
-# =========================================================
+# Load data
+import argparse
+from pathlib import Path
 
-df = pd.read_excel("synthetic_cltv_data.xlsx")
+from generate_data import generate_auto_cltv_synthetic
+
+HERE = Path(__file__).parent
+parser = argparse.ArgumentParser(description="Estimate customer lifetime value for an auto insurance book.")
+parser.add_argument("--data", default=str(HERE / "data" / "cltv_synthetic.csv"))
+parser.add_argument("--use-base-risk", action="store_true",
+                    help="Let the models see the generator's hidden risk score. Inflates the premium model's R².")
+args = parser.parse_args()
+
+data_path = Path(args.data)
+if data_path.exists():
+    df = pd.read_csv(data_path, dtype={"zipcode": str})
+else:
+    print(f"No data at {data_path}, generating 5,000 synthetic policies.")
+    df = generate_auto_cltv_synthetic(5000)
 
 print("Shape:", df.shape)
-print(df.head())
 
-# =========================================================
-# 1B. FEATURE ENGINEERING
-# =========================================================
+# Feature engineering
 
 # Vehicle age
 df["vehicle_age"] = 2024 - df["vehicle_year"]
@@ -55,7 +66,8 @@ df["weight_factor"] = df["weight_class"].map(weight_map)
 df["power_to_weight"] = df["horsepower"] / (100.0 * df["weight_factor"].replace(0, 1))
 
 # Risk × mileage interaction
-df["risk_x_mileage"] = df["base_risk"] * (df["annual_mileage"] / 10000.0)
+if args.use_base_risk:
+    df["risk_x_mileage"] = df["base_risk"] * (df["annual_mileage"] / 10000.0)
 
 # Claims per ownership year (avoid division by zero)
 df["claims_per_ownership_year"] = df["claims_history_count"] / df["length_of_ownership"].clip(lower=1.0)
@@ -70,9 +82,7 @@ df["luxury_sport_flag"] = df["luxury_brand"] * (df["horsepower"] > 220).astype(i
 print("\nAfter feature engineering, columns:", len(df.columns))
 
 
-# =========================================================
-# 2. DEFINE FEATURES & TARGETS
-# =========================================================
+# Define features & targets
 
 target_premium = "premium"
 target_claim_flag = "claim_flag"
@@ -86,9 +96,11 @@ exclude_cols = [
     target_churn_flag,
     "claim_prob_true",
     "churn_prob_true",
-    # If you want the model NOT to see base_risk directly, uncomment below:
-    # "base_risk",
 ]
+# base_risk is the generator's hidden risk score. A real insurer wouldn't have it,
+# so it stays out unless --use-base-risk is passed.
+if not args.use_base_risk:
+    exclude_cols.append("base_risk")
 
 feature_cols = [c for c in df.columns if c not in exclude_cols]
 
@@ -137,9 +149,7 @@ y_churn_flag = df[target_churn_flag]
     stratify=y_claim_flag,
 )
 
-# =========================================================
-# 3. PREPROCESSOR FACTORY
-# =========================================================
+# Preprocessor factory
 
 def make_preprocessor():
     return ColumnTransformer(
@@ -149,9 +159,7 @@ def make_preprocessor():
         ]
     )
 
-# =========================================================
-# 4. PREMIUM MODEL (Regression)
-# =========================================================
+# Premium model (regression)
 
 premium_pipeline = Pipeline(
     steps=[
@@ -174,9 +182,7 @@ print("Premium MAE:", round(mae_premium, 2))
 print("Premium R²:", round(r2_premium, 3))
 
 
-# =========================================================
-# 5. CLAIM MODELS: Probability + Severity
-# =========================================================
+# Claim models: probability + severity
 
 # 5a) Claim probability
 claim_clf_pipeline = Pipeline(
@@ -246,9 +252,7 @@ else:
     print("No claims in test set to evaluate severity R²/MAE.")
 
 
-# =========================================================
-# 6. CHURN / RETENTION MODEL (Classification)
-# =========================================================
+# Churn / retention model (classification)
 
 churn_pipeline = Pipeline(
     steps=[
@@ -277,9 +281,7 @@ acc_churn = accuracy_score(y_churn_flag_test, pred_churn_label_test)
 print("Churn accuracy:", round(acc_churn, 3))
 
 
-# =========================================================
-# 7. CLTV CALCULATION
-# =========================================================
+# CLTV = premium x expected tenure - expected claim cost
 
 eps = 1e-3
 churn_prob_clipped = np.clip(pred_churn_prob_test, eps, 1.0)
@@ -290,9 +292,7 @@ expected_loss = pred_claim_prob_test * pred_claim_severity_test
 
 cltv = (pred_premium_test * expected_tenure_years) - expected_loss
 
-# =========================================================
-# 8. BUILD RESULTS DATAFRAME & SAVE TO EXCEL
-# =========================================================
+# Save predictions, highest CLTV first
 
 results = X_test.copy()
 results["true_premium"] = y_premium_test.values
@@ -311,8 +311,9 @@ results["CLTV"] = np.round(cltv, 2)
 
 results = results.sort_values("CLTV", ascending=False)
 
-output_file = "cltv_predictions.xlsx"
-results.to_excel(output_file, index=False)
+output_file = HERE / "outputs" / "cltv_predictions.csv"
+output_file.parent.mkdir(exist_ok=True)
+results.to_csv(output_file, index=False)
 print(f"\nSaved CLTV predictions to: {output_file}")
 print("Top 5 rows by CLTV:")
 print(results[["CLTV", "pred_premium", "pred_claim_prob", "pred_claim_severity", "pred_churn_prob"]].head())
